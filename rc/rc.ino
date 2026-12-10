@@ -1,0 +1,278 @@
+﻿/*
+  ESP32 RC Car - Real-time WebSocket version v2 (analog + non-blocking)
+
+  Requires:
+    - ESP32 Arduino core 3.x (ledcAttach / ledcWrite(pin, duty))
+    - Library: "WebSockets" by Markus Sattler (links2004)
+
+  Connect to Wi-Fi "ESP32_RC_CAR" and open http://192.168.4.1
+
+  Protocol (browser -> car):
+    D,<throttle>,<steer>   -100..100 each (analog, proportional)
+    V<speed>               100..255 max PWM
+    S<pwm>                 0..220 start power (PWM where motors begin to turn)
+    A,<H|L|C>,<0|1>        aux: horn / lights / custom
+    H                      heartbeat while idle
+    P                      ping (car replies "P")
+*/
+
+#include <WiFi.h>
+#include <WebServer.h>
+#include <WebSocketsServer.h>
+#include <esp_system.h>
+#include <ESPmDNS.h>
+
+#include "config.h"
+#include "webpage.h"
+WebServer        server(80);
+WebSocketsServer ws(81);
+
+// ---------------- MOTOR CONTROL ----------------
+
+inline void setLeft(int speed) {
+  if (speed > 0)      { digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);  }
+  else if (speed < 0) { digitalWrite(IN1, LOW);  digitalWrite(IN2, HIGH); }
+  else                { digitalWrite(IN1, LOW);  digitalWrite(IN2, LOW);  }
+  ledcWrite(ENA, abs(speed));
+}
+
+inline void setRight(int speed) {
+  if (speed > 0)      { digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);  }
+  else if (speed < 0) { digitalWrite(IN3, LOW);  digitalWrite(IN4, HIGH); }
+  else                { digitalWrite(IN3, LOW);  digitalWrite(IN4, LOW);  }
+  ledcWrite(ENB, abs(speed));
+}
+
+// Hard stop: no ramp, instant
+void stopCar() {
+  tgtL = tgtR = curL = curR = 0;
+  setLeft(0);
+  setRight(0);
+}
+
+// map -100..100 -> signed PWM with start-threshold compensation
+int toPwm(int v) {
+  if (v == 0) return 0;
+  int base = min(startPwm, motorSpeed);
+  int mag = base + (motorSpeed - base) * abs(v) / 100;
+  mag = constrain(mag, 0, 255);
+  return v > 0 ? mag : -mag;
+}
+
+// throttle: -100..100 (+ = forward), steer: -100..100 (+ = right)
+void drive(int throttle, int steer) {
+  if (INVERT_DIRECTION) throttle = -throttle;
+  if (throttle == 0 && steer == 0) { stopCar(); return; }
+
+  // Arcade mix: handles pivot (throttle 0) and curves smoothly
+  int l = throttle + steer;
+  int r = throttle - steer;
+  int m = max(abs(l), abs(r));
+  if (m > 100) { l = l * 100 / m; r = r * 100 / m; }
+
+  tgtL = toPwm(l);
+  tgtR = toPwm(r);
+}
+
+// Called from loop(): moves current PWM toward target without blocking
+void rampMotors() {
+  unsigned long now = millis();
+  if (now - lastRamp < RAMP_INTERVAL_MS) return;
+  lastRamp = now;
+
+  if (curL == tgtL && curR == tgtR) return;
+
+  if (curL < tgtL) curL = min(curL + RAMP_STEP, tgtL);
+  else if (curL > tgtL) curL = max(curL - RAMP_STEP, tgtL);
+  if (curR < tgtR) curR = min(curR + RAMP_STEP, tgtR);
+  else if (curR > tgtR) curR = max(curR - RAMP_STEP, tgtR);
+
+  setLeft(curL);
+  setRight(curR);
+}
+
+// ---------------- AUX ----------------
+
+void setAux(char which, bool on) {
+  int pin = -1;
+  if (which == 'H') pin = HORN_PIN;
+  else if (which == 'L') pin = LIGHT_PIN;
+  else if (which == 'C') pin = CUSTOM_PIN;
+  if (pin >= 0) digitalWrite(pin, on ? HIGH : LOW);
+}
+
+// ---------------- WEBSOCKET ----------------
+
+void handleMessage(uint8_t num, const char* msg) {
+  lastCommandTime = millis();
+
+  switch (msg[0]) {
+    case 'D': {
+      int t = 0, s = 0;
+      if (sscanf(msg, "D,%d,%d", &t, &s) == 2)
+        drive(constrain(t, -100, 100), constrain(s, -100, 100));
+      break;
+    }
+    case 'V':
+      motorSpeed = constrain(atoi(msg + 1), MIN_SPEED, MAX_SPEED);
+      break;
+    case 'S':
+      startPwm = constrain(atoi(msg + 1), 0, 220);
+      break;
+    case 'A': {
+      char w = 0; int on = 0;
+      if (sscanf(msg, "A,%c,%d", &w, &on) == 2) setAux(w, on);
+      break;
+    }
+    case 'P':   // latency probe: echo back for the HUD ping display
+      ws.sendTXT(num, "P");
+      break;
+    case 'H':   // idle heartbeat: just refreshes the timeout
+      break;
+    default:
+      break;     // unknown messages never stop the car
+  }
+}
+
+void onWsEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
+  switch (type) {
+    case WStype_DISCONNECTED:
+      stopCar();
+      break;
+    case WStype_CONNECTED:
+      stopCar();
+      lastCommandTime = millis();
+      break;
+    case WStype_TEXT:
+      handleMessage(num, (const char*)payload);
+      break;
+    default:
+      break;
+  }
+}
+
+
+// ---------------- WI-FI (keep-alive) ----------------
+
+void startAP() {
+  WiFi.persistent(false);                    // don't wear out flash
+  WiFi.mode(WIFI_AP);
+  WiFi.setSleep(false);                      // no Wi-Fi power save = lowest latency
+  WiFi.softAPConfig(IPAddress(192,168,4,1), IPAddress(192,168,4,1), IPAddress(255,255,255,0));
+  WiFi.softAP(ssid, password, AP_CHANNEL, 0, 4);   // up to 4 clients (stale ones can't block reconnects)
+  WiFi.setTxPower(AP_TX_POWER);
+}
+
+// Join the home router. Returns true when connected (waits up to 15 s).
+bool startStation() {
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);                      // no power-save = lowest latency
+  WiFi.setAutoReconnect(true);
+  WiFi.setHostname(HOSTNAME);
+  WiFi.begin(HOME_SSID, HOME_PASS);
+  unsigned long t = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t < 15000) delay(200);   // setup only
+  if (WiFi.status() != WL_CONNECTED) return false;
+  WiFi.setTxPower(AP_TX_POWER);
+  if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
+  return true;
+}
+
+// Home Wi-Fi first; if the router can't be reached, fall back to the car's own network
+void startNetwork() {
+  stationMode = USE_HOME_WIFI && startStation();
+  if (!stationMode) {
+    if (USE_HOME_WIFI) Serial.println("Home Wi-Fi failed -> starting own network ESP32_RC_CAR");
+    startAP();
+  }
+}
+
+// Phones drop a Wi-Fi network that has "no internet". They test it by requesting
+// these URLs; answering them as "internet OK" stops the automatic disconnect.
+void setupCaptiveReplies() {
+  auto ok204 = []() { server.send(204, "text/plain", ""); };
+  server.on("/generate_204", ok204);                    // Android
+  server.on("/gen_204", ok204);                         // Android
+  server.on("/hotspot-detect.html", []() {              // iOS / macOS
+    server.send(200, "text/html", "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"); });
+  server.on("/library/test/success.html", []() {
+    server.send(200, "text/html", "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"); });
+  server.on("/connecttest.txt", []() { server.send(200, "text/plain", "Microsoft Connect Test"); });  // Windows
+  server.on("/ncsi.txt",        []() { server.send(200, "text/plain", "Microsoft NCSI"); });
+  server.onNotFound([]() { server.send(204, "text/plain", ""); });
+}
+
+// ---------------- SETUP ----------------
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
+  if (HORN_PIN   >= 0) pinMode(HORN_PIN,   OUTPUT);
+  if (LIGHT_PIN  >= 0) pinMode(LIGHT_PIN,  OUTPUT);
+  if (CUSTOM_PIN >= 0) pinMode(CUSTOM_PIN, OUTPUT);
+
+  ledcAttach(ENA, PWM_FREQ, PWM_BITS);
+  ledcAttach(ENB, PWM_FREQ, PWM_BITS);
+  stopCar();
+
+  Serial.print("Reset reason: ");
+  Serial.println((int)esp_reset_reason());   // 4=panic 5/6=watchdog 15=BROWNOUT (power dip!)
+
+  // Diagnostics: shows in Serial Monitor (115200) WHY a device left
+  WiFi.onEvent([](arduino_event_id_t ev, arduino_event_info_t info) {
+    if (ev == ARDUINO_EVENT_WIFI_AP_STACONNECTED)
+      Serial.printf("[%lus] client JOINED\n", millis() / 1000);
+    else if (ev == ARDUINO_EVENT_WIFI_AP_STADISCONNECTED)
+      Serial.printf("[%lus] client LEFT, reason=%d\n", millis() / 1000, info.wifi_ap_stadisconnected.reason);
+    else if (ev == ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
+      Serial.printf("[%lus] lost home Wi-Fi, reason=%d\n", millis() / 1000, info.wifi_sta_disconnected.reason);
+    else if (ev == ARDUINO_EVENT_WIFI_STA_GOT_IP)
+      Serial.printf("[%lus] home Wi-Fi OK, IP %s\n", millis() / 1000, WiFi.localIP().toString().c_str());
+  });
+  startNetwork();
+
+  Serial.println("\nESP32 RC CAR STARTED");
+  Serial.print("Open Browser: http://");
+  Serial.println(stationMode ? WiFi.localIP() : WiFi.softAPIP());
+  if (stationMode) Serial.printf("   or http://%s.local\n", HOSTNAME);
+
+  server.on("/", []() { server.send_P(200, "text/html", webpage); });
+  setupCaptiveReplies();
+  server.begin();
+
+  ws.begin();
+  ws.onEvent(onWsEvent);
+  ws.enableHeartbeat(5000, 3000, 3);         // tolerant: a busy moment must not drop the link
+
+  lastCommandTime = millis();
+}
+
+// ---------------- MAIN LOOP (fully non-blocking) ----------------
+
+unsigned long lastWifiCheck = 0;
+
+void loop() {
+  ws.loop();
+  server.handleClient();
+  rampMotors();
+
+  // Wi-Fi watchdog: if the access point ever goes down, bring it straight back
+  if (millis() - lastWifiCheck > 3000) {
+    lastWifiCheck = millis();
+    if (stationMode) {
+      if (WiFi.status() != WL_CONNECTED) { stopCar(); WiFi.reconnect(); }   // router dropped us: stop + rejoin
+    } else if ((WiFi.getMode() & WIFI_AP) == 0 || WiFi.softAPIP() == IPAddress(0,0,0,0)) {
+      stopCar();
+      startAP();
+    }
+  }
+
+  // Fail-safe: no message for 300 ms -> stop
+  if ((curL != 0 || curR != 0 || tgtL != 0 || tgtR != 0) &&
+      (millis() - lastCommandTime > COMMAND_TIMEOUT_MS)) {
+    stopCar();
+  }
+}
