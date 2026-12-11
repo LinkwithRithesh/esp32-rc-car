@@ -5,7 +5,14 @@
     - ESP32 Arduino core 3.x (ledcAttach / ledcWrite(pin, duty))
     - Library: "WebSockets" by Markus Sattler (links2004)
 
-  Connect to Wi-Fi "ESP32_RC_CAR" and open http://192.168.4.1
+  Network behaviour is configured in config.h:
+    - Home Wi-Fi first if USE_HOME_WIFI=true
+    - Otherwise/fallback: ESP32_RC_CAR at http://192.168.4.1
+
+  HC-SR04:
+    TRIG GPIO18; ECHO GPIO19 through 1k/2k voltage divider.
+    Forward blocked at <=20 cm; re-enabled at >=25 cm.
+    Invalid/stale sensor readings block forward movement.
 
   Protocol (browser -> car):
     D,<throttle>,<steer>   -100..100 each (analog, proportional)
@@ -20,12 +27,105 @@
 #include <WebServer.h>
 #include <WebSocketsServer.h>
 #include <esp_system.h>
-#include <ESPmDNS.h>
 
 #include "config.h"
 #include "webpage.h"
 WebServer        server(80);
 WebSocketsServer ws(81);
+
+// ---------------- HC-SR04 OBSTACLE SENSOR ----------------
+// TRIG -> GPIO18; ECHO -> GPIO19 through a 1k/2k voltage divider.
+// Sensor VCC -> regulated 5V; sensor GND -> common GND.
+#define TRIG_PIN 18
+#define ECHO_PIN 19
+
+const float BRAKE_DISTANCE_CM = 20.0f;
+const float RELEASE_DISTANCE_CM = 25.0f;
+const unsigned long SENSOR_INTERVAL_MS = 60;
+const unsigned long SENSOR_STALE_MS = 250;
+const unsigned long SENSOR_TELEMETRY_MS = 150;
+
+volatile unsigned long echoRiseUs = 0;
+volatile unsigned long echoPulseUs = 0;
+volatile bool echoComplete = false;
+
+float distanceCm = -1.0f;
+bool sensorValid = false;
+bool obstacleLatched = false;
+unsigned long lastEchoMs = 0;
+unsigned long lastTriggerMs = 0;
+unsigned long lastTelemetryMs = 0;
+
+void IRAM_ATTR echoISR() {
+  if (digitalRead(ECHO_PIN) == HIGH) {
+    echoRiseUs = micros();
+  } else if (echoRiseUs != 0) {
+    echoPulseUs = micros() - echoRiseUs;
+    echoRiseUs = 0;
+    echoComplete = true;
+  }
+}
+
+void updateUltrasonicSensor() {
+  const unsigned long now = millis();
+
+  // Trigger a short measurement pulse without waiting for the echo.
+  if (now - lastTriggerMs >= SENSOR_INTERVAL_MS) {
+    lastTriggerMs = now;
+    digitalWrite(TRIG_PIN, LOW);
+    delayMicroseconds(2);
+    digitalWrite(TRIG_PIN, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(TRIG_PIN, LOW);
+  }
+
+  bool gotEcho = false;
+  unsigned long pulse = 0;
+
+  noInterrupts();
+  if (echoComplete) {
+    pulse = echoPulseUs;
+    echoComplete = false;
+    gotEcho = true;
+  }
+  interrupts();
+
+  if (gotEcho && pulse > 0) {
+    const float cm = (pulse * 0.0343f) / 2.0f;
+    if (cm >= 2.0f && cm <= 400.0f) {
+      distanceCm = cm;
+      sensorValid = true;
+      lastEchoMs = now;
+
+      if (!obstacleLatched && cm <= BRAKE_DISTANCE_CM) {
+        obstacleLatched = true;
+      } else if (obstacleLatched && cm >= RELEASE_DISTANCE_CM) {
+        obstacleLatched = false;
+      }
+    }
+  }
+
+  // Missing or old echoes are treated as unsafe for forward travel.
+  if (!sensorValid || now - lastEchoMs > SENSOR_STALE_MS) {
+    sensorValid = false;
+    distanceCm = -1.0f;
+  }
+}
+
+void broadcastSensorStatus() {
+  const unsigned long now = millis();
+  if (now - lastTelemetryMs < SENSOR_TELEMETRY_MS) return;
+  lastTelemetryMs = now;
+
+  char message[48];
+  if (sensorValid) {
+    snprintf(message, sizeof(message), "S,%.1f,1,%d",
+             distanceCm, obstacleLatched ? 1 : 0);
+  } else {
+    snprintf(message, sizeof(message), "S,-1,0,1");
+  }
+  ws.broadcastTXT(message);
+}
 
 // ---------------- MOTOR CONTROL ----------------
 
@@ -61,6 +161,13 @@ int toPwm(int v) {
 
 // throttle: -100..100 (+ = forward), steer: -100..100 (+ = right)
 void drive(int throttle, int steer) {
+  // Safety gate uses the browser's logical forward command before direction inversion.
+  // Invalid/stale sensor data and a latched obstacle both block forward travel.
+  if (throttle > 0 && (!sensorValid || obstacleLatched)) {
+    stopCar();
+    return;
+  }
+
   if (INVERT_DIRECTION) throttle = -throttle;
   if (throttle == 0 && steer == 0) { stopCar(); return; }
 
@@ -143,9 +250,15 @@ void onWsEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
       stopCar();
       lastCommandTime = millis();
       break;
-    case WStype_TEXT:
-      handleMessage(num, (const char*)payload);
+    case WStype_TEXT: {
+      // WebSocket payloads are length-delimited; copy before using C string functions.
+      char message[64];
+      const size_t n = (length < sizeof(message) - 1) ? length : sizeof(message) - 1;
+      memcpy(message, payload, n);
+      message[n] = '\0';
+      handleMessage(num, message);
       break;
+    }
     default:
       break;
   }
@@ -175,7 +288,6 @@ bool startStation() {
   while (WiFi.status() != WL_CONNECTED && millis() - t < 15000) delay(200);   // setup only
   if (WiFi.status() != WL_CONNECTED) return false;
   WiFi.setTxPower(AP_TX_POWER);
-  if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
   return true;
 }
 
@@ -210,6 +322,11 @@ void setup() {
 
   pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
   pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
+
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  digitalWrite(TRIG_PIN, LOW);
+  attachInterrupt(digitalPinToInterrupt(ECHO_PIN), echoISR, CHANGE);
   if (HORN_PIN   >= 0) pinMode(HORN_PIN,   OUTPUT);
   if (LIGHT_PIN  >= 0) pinMode(LIGHT_PIN,  OUTPUT);
   if (CUSTOM_PIN >= 0) pinMode(CUSTOM_PIN, OUTPUT);
@@ -257,6 +374,10 @@ unsigned long lastWifiCheck = 0;
 void loop() {
   ws.loop();
   server.handleClient();
+
+  updateUltrasonicSensor();
+  broadcastSensorStatus();
+
   rampMotors();
 
   // Wi-Fi watchdog: if the access point ever goes down, bring it straight back

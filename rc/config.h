@@ -28,7 +28,7 @@ const wifi_power_t AP_TX_POWER = WIFI_POWER_15dBm;
 const bool USE_HOME_WIFI = true;               // false = old behaviour (car makes its own Wi-Fi)
 const char* HOME_SSID = "RH-2.4G-EE2250"; // <-- put your router's Wi-Fi name (2.4 GHz only!)
 const char* HOME_PASS = "44953BEE2250";
-const char* HOSTNAME  = "rccar";               // then open http://rccar.local (or the IP in Serial Monitor)
+const char* HOSTNAME  = "rc";               // then open http://rccar.local (or the IP in Serial Monitor)
 bool stationMode = false;
 
 const int AP_CHANNEL = 6;     // try 1, 6 or 11: pick the least crowded one around you
