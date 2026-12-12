@@ -8,10 +8,10 @@ Real-time, non-blocking ESP32 RC car firmware with an embedded cyberpunk-style W
 
 ## Photos
 
-![RC Car Photo 1](PHOTOS/rc-car-1.jpg)
-![RC Car Photo 2](PHOTOS/rc-car-2.jpg)
-![RC Car Photo 3](PHOTOS/rc-car-3.jpg)
-![RC Car Photo 4](PHOTOS/rc-car-4.jpg)
+![RC Car Photo 1](photos/rc-car-1.jpg)
+![RC Car Photo 2](photos/rc-car-2.jpg)
+![RC Car Photo 3](photos/rc-car-3.jpg)
+![RC Car Photo 4](photos/rc-car-4.jpg)
 
 ## Features
 
