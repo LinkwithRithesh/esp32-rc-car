@@ -52,3 +52,13 @@ unsigned long lastRamp = 0;
 int tgtL = 0, tgtR = 0;   // target signed PWM
 int curL = 0, curR = 0;   // current signed PWM
 
+// ---------------- BATTERY MONITOR (3S Li-ion, 12.6 V full) ----------------
+#define BATT_PIN 34                       // ADC1, input only. ADC2 pins do not work with Wi-Fi.
+const float BATT_R_TOP    = 100000.0f;    // battery + to GPIO34
+const float BATT_R_BOTTOM = 22000.0f;     // GPIO34 to GND
+const float BATT_CAL      = 1.0215f;       // multimeter volts / dashboard volts
+const float BATT_VALID_MIN = 7.5f;        // readings outside this range are reported invalid
+const float BATT_VALID_MAX = 13.2f;
+const unsigned long BATT_SAMPLE_MS = 10;  // one ADC sample per interval
+const int   BATT_SAMPLES = 50;            // 50 x 10 ms = 0.5 s average
+const unsigned long BATT_TELEMETRY_MS = 1000;
