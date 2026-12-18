@@ -43,6 +43,7 @@ Each phase is stored in its own standalone folder under [`phases/`](phases/) wit
 | **Phase 2** | [`phases/phase-2-voice/`](phases/phase-2-voice/README.md) | Browser microphone voice control using the Web Speech API |
 | **Phase 3** | [`phases/phase-3-battery-aux/`](phases/phase-3-battery-aux/README.md) | 3S Li-ion battery voltage monitoring via ADC divider and optional auxiliary outputs |
 | **Phase 4** | [`phases/phase-4-wrist-control/`](phases/phase-4-wrist-control/README.md) | ESP-NOW wearable wrist gesture controller (`Car_Receiver` + `Wrist_Transmitter` with MPU6050) |
+| **Phase 5** | [`phases/phase-5-active-braking/`](phases/phase-5-active-braking/README.md) | Active braking support |
 
 ---
 
