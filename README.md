@@ -13,6 +13,17 @@ Real-time, non-blocking ESP32 RC car firmware with an embedded cyberpunk-style W
 ![RC Car Photo 3](photos/rc-car-3.jpg)
 ![RC Car Photo 4](photos/rc-car-4.jpg)
 
+## Project Phases
+
+Each phase has its own standalone firmware, **Components**, **Circuit & Connections**, and **Procedure** in its folder:
+
+| Phase | Folder | Description |
+| --- | --- | --- |
+| **Phase 1** | [phases/phase-1-core-rc/](file:///d:/rc/phases/phase-1-core-rc/README.md) | Core ESP32 RC car with upgraded WebSocket cockpit dashboard |
+| **Phase 2** | [phases/phase-2-voice/](file:///d:/rc/phases/phase-2-voice/README.md) | Added browser microphone voice control |
+| **Phase 3** | [phases/phase-3-battery-aux/](file:///d:/rc/phases/phase-3-battery-aux/README.md) | 3S Li-ion battery voltage telemetry & optional aux outputs |
+| **Phase 4** | [phases/phase-4-wrist-control/](file:///d:/rc/phases/phase-4-wrist-control/README.md) | ESP-NOW wearable wrist gesture controller (ESP32 + MPU6050) |
+
 ## Features
 
 - **Low-latency WebSocket control** (port `81`) with proportional throttle and steering (`-100..100`).
