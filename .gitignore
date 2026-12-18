@@ -15,3 +15,8 @@ build/
 # OS
 .DS_Store
 Thumbs.db
+/phases/phase-1-core-rc/config.h
+/phases/phase-2-voice/config.h
+/phases/phase-3-battery-aux/config.h
+/phases/phase-4-wrist-control/Car_Receiver/config.h
+# Local-only ESP32 credentials
