@@ -13,19 +13,27 @@ phases/
 ├── phase-1-core-rc/
 │   ├── phase-1-core-rc.ino
 │   ├── config.h
-│   └── webpage.h
+│   ├── webpage.h
+│   └── README.md
 ├── phase-2-voice/
 │   ├── phase-2-voice.ino
 │   ├── config.h
-│   └── webpage.h
+│   ├── webpage.h
+│   └── README.md
 ├── phase-3-battery-aux/
 │   ├── phase-3-battery-aux.ino
 │   ├── config.h
-│   └── webpage.h
-└── phase-4-gesture/
-    ├── phase-4-gesture.ino
-    ├── config.h
-    └── webpage.h
+│   ├── webpage.h
+│   └── README.md
+└── phase-4-wrist-control/
+    ├── Car_Receiver/
+    │   ├── Car_Receiver.ino
+    │   ├── config.h
+    │   └── webpage.h
+    ├── Wrist_Transmitter/
+    │   └── Wrist_Transmitter.ino
+    ├── README.txt
+    └── README.md
 ```
 
 You can open any phase's `.ino` file directly in Arduino IDE and flash it without affecting the other phases.
@@ -57,15 +65,15 @@ git checkout main
 | Phase | Name | Status | Git Tag | Summary |
 | --- | --- | --- | --- | --- |
 | **Phase 1** | Core RC Car | Done | `phase-1-core-rc` | L298N motor control, dual Wi-Fi (STA + SoftAP), 300 ms fail-safe, WebSocket cockpit UI |
-| **Phase 2** | Voice Control | Planned | `phase-2-voice` | Browser Web Speech API voice commands mapped to WebSocket `D,...` / `A,...` |
-| **Phase 3** | Battery & Extra Features | Planned | `phase-3-battery-aux` | Voltage divider ADC reading, live HUD battery gauge, low-battery alert, Horn/Lights |
-| **Phase 4** | Gesture Control | Planned | `phase-4-gesture` | Hand gesture / tilt control mapped to proportional throttle & steering |
+| **Phase 2** | Voice Control | Done | `phase-2-voice` | Browser Web Speech API voice commands mapped to WebSocket `D,...` / `A,...` |
+| **Phase 3** | Battery & Extra Features | Done | `phase-3-battery-aux` | Voltage divider ADC reading, live HUD battery gauge, low-battery alert, Horn/Lights |
+| **Phase 4** | Wrist Control (ESP-NOW) | Done | `phase-4-wrist-control` | Wearable ESP32 + MPU6050 wrist gesture transmitter over ESP-NOW |
 
 ---
 
 ## Phase 1: Core RC Car (Baseline)
 
-- **Firmware:** [rc.ino](file:///D:/rc/rc/rc.ino)
+- **Firmware:** [phase-1-core-rc.ino](file:///D:/rc/phases/phase-1-core-rc/phase-1-core-rc.ino)
 - **Hardware:** ESP32 + L298N Motor Driver + 2× DC Motors + 7V–12V Battery
 - **Features:**
   - Dual Wi-Fi: Home Station (`rccar.local`) + SoftAP (`ESP32_RC_CAR` at `192.168.4.1`)
