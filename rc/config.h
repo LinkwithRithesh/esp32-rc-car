@@ -25,7 +25,7 @@ const bool INVERT_DIRECTION = true;
 // Options: WIFI_POWER_19_5dBm (max range) ... WIFI_POWER_15dBm ... WIFI_POWER_11dBm
 const wifi_power_t AP_TX_POWER = WIFI_POWER_15dBm;
 // ---- Home Wi-Fi mode: car and phone/laptop all join your home router ----
-const bool USE_HOME_WIFI = true;               // false = old behaviour (car makes its own Wi-Fi)
+const bool USE_HOME_WIFI = false;               // false = old behaviour (car makes its own Wi-Fi)
 const char* HOME_SSID = "RH-2.4G-EE2250"; // <-- put your router's Wi-Fi name (2.4 GHz only!)
 const char* HOME_PASS = "44953BEE2250";
 const char* HOSTNAME  = "rc";               // then open http://rccar.local (or the IP in Serial Monitor)

@@ -283,37 +283,63 @@ void setAux(char which, bool on) {
 // ---------------- WEBSOCKET ----------------
 
 void handleMessage(uint8_t num, const char* msg) {
-  // Only drive commands keep the motors alive (not pings or unknown messages).
+
+  // Only drive commands keep the motors alive
   if (msg[0] == 'D') lastCommandTime = millis();
 
   switch (msg[0]) {
-    case 'D':
-      {
-        int t = 0, s = 0;
-        if (sscanf(msg, "D,%d,%d", &t, &s) == 2)
-          drive(constrain(t, -100, 100), constrain(s, -100, 100));
-        break;
+
+    case 'D': {
+      int t = 0, s = 0;
+
+      if (sscanf(msg, "D,%d,%d", &t, &s) == 2) {
+        drive(constrain(t, -100, 100),
+              constrain(s, -100, 100));
       }
+
+      break;
+    }
+
     case 'V':
       motorSpeed = constrain(atoi(msg + 1), MIN_SPEED, MAX_SPEED);
       break;
+
     case 'S':
       startPwm = constrain(atoi(msg + 1), 0, 220);
       break;
-    case 'A':
-      {
-        char w = 0;
-        int on = 0;
-        if (sscanf(msg, "A,%c,%d", &w, &on) == 2) setAux(w, on);
-        break;
+
+    case 'A': {
+      char w = 0;
+      int on = 0;
+
+      if (sscanf(msg, "A,%c,%d", &w, &on) == 2) {
+        setAux(w, on);
       }
-    case 'P':  // latency probe: echo back for the HUD ping display
+
+      break;
+    }
+
+    case 'P': {
+      static unsigned long lastPingLog = 0;
+
+      // Reply to browser ping
       ws.sendTXT(num, "P");
+
+      // Log every 5 seconds
+      if (millis() - lastPingLog >= 5000) {
+        lastPingLog = millis();
+        Serial.println("[WS] Ping received and response sent");
+      }
+
       break;
-    case 'H':  // idle heartbeat: just refreshes the timeout
+    }
+
+    case 'H':
+      // Idle heartbeat; does not refresh the motor command timeout
       break;
+
     default:
-      break;  // unknown messages never stop the car
+      break;
   }
 }
 
@@ -466,6 +492,7 @@ void setup() {
 // ---------------- MAIN LOOP (fully non-blocking) ----------------
 
 unsigned long lastWifiCheck = 0;
+unsigned long lastApDiag = 0;
 
 void loop() {
   ws.loop();
@@ -498,4 +525,14 @@ void loop() {
   if ((curL != 0 || curR != 0 || tgtL != 0 || tgtR != 0) && (millis() - lastCommandTime > COMMAND_TIMEOUT_MS)) {
     stopCar();
   }
+// AP connection diagnostics
+if (!stationMode && millis() - lastApDiag >= 2000) {
+  lastApDiag = millis();
+
+  Serial.printf(
+    "[AP] IP: %s | Connected clients: %u\n",
+    WiFi.softAPIP().toString().c_str(),
+    WiFi.softAPgetStationNum()
+  );
+}
 }
